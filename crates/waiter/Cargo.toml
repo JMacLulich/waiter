@@ -12,3 +12,13 @@ name = "waiter"
 polling = "3"
 libc = "0.2"
 notify = { version = "8", default-features = false, features = ["macos_kqueue"] }
+tokio = { version = "1", optional = true, features = ["time", "net", "process", "rt", "sync"] }
+
+[features]
+default = []
+# Async waits in ; timers are tokio's, so  tests work.
+tokio = ["dep:tokio"]
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

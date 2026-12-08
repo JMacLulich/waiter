@@ -35,6 +35,14 @@ fails with a clear error rather than falling back to sleeping.
 
 Design: [docs/DESIGN.md](docs/DESIGN.md).
 
+## Async (tokio)
+
+Enable the `tokio` feature (`event-waiter = { ..., features = ["tokio"] }`) for `waiter::aio`:
+`wait_for_port`, `wait_for_condition` (async closure, required `interval`; every `Err(state)` is retried until the bound),
+`wait_for_exit` (on `tokio::process::Child`; a timeout leaves the child running) and `wait_for_file` (directory watch, no polling).
+Each takes a bound and fails with `WaitError::TimedOut`. They use tokio's timer, never a thread sleep, so they do not block the runtime and
+`#[tokio::test(start_paused = true)]` fires a timeout without wall time. For waits inside one process use tokio's own `Notify`/`watch`.
+
 ## The `waiter` command (crates/waiter-cli)
 
 For scripts and other languages. `waiter wait port ADDR | file PATH | pid PID |

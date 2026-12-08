@@ -90,6 +90,12 @@ is the separate `tree-owner` crate and command, built on `process-wrap`, in
 https://github.com/JMacLulich/tree-owner. It depends on `waiter` through a git
 dependency pinned to a tag and uses it for every wait.
 
+## Async (tokio) feature
+
+Cargo feature `tokio` adds `waiter::aio`, the async twin of port, condition, exit and file waits. Same bounds and `WaitError::TimedOut`.
+Exit uses `child.wait()` under `tokio::time::timeout` (tokio reaps via its own signal driver, not kqueue). File waits reuse the `notify` watch and wake a `tokio::sync::Notify`.
+All timers are tokio's, so paused-clock tests work and the runtime is never blocked. Off by default; the sync API is unchanged.
+
 ## Failure semantics
 
 - The bound comes from a measured pass (D7), never a round number.
