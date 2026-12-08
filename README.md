@@ -31,3 +31,24 @@ fails with an error naming what was waited for and for how long.
 fails with a clear error rather than falling back to sleeping.
 
 Design: see the Rigby repo, `docs/design/WAITER.md`.
+
+## The `waiter` command
+
+Scripts and other languages (Python, shell) use the `waiter` binary
+(`crates/waiter-cli`) instead of a library twin. It is the one owner of process
+groups: `waiter run [--timeout DUR] [--grace DUR] -- CMD ARGS...` runs CMD as a
+group leader and kills the whole group on the deadline, on SIGTERM/SIGINT/SIGHUP,
+when the leader exits (stragglers), and when the starter dies even by SIGKILL
+(kqueue watch on the parent; `--parent-pipe FD` is the portable alternative).
+Exit code: the child code, 128+N for signals, 124 on timeout.
+Also `waiter kill-group PGID` and `waiter wait port|file|pid|ready`. See `waiter --help`.
+
+Known limit: a child that calls `setsid` (or `setpgid`) leaves the group and is
+not killed. waiter does not sweep for such escapees. One owner per tree: the outermost `waiter run` creates the process group and exports
+`WAITER_PGID=<pgid>` to its child. A nested `waiter run` that sees `WAITER_PGID`
+equal to its own pgid does not create a group; it runs its command in the same
+group and keeps its own deadline and exit handling for that command only (its
+timeout TERMs then KILLs its direct child pid, never the group). Killing the
+outermost starter therefore kills every level, with no timing dependence.
+`--foreground` hands the terminal to the child group for interactive TUIs and
+takes it back on exit (not if waiter is SIGKILLed).

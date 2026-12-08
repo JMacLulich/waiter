@@ -156,8 +156,8 @@ fn waiter_ready_then_signal_sources() {
     assert_eq!(w.until(BOUND, "ready").unwrap().source, ready);
     drop(w);
     let mut w = Waiter::new().unwrap();
-    let stop = w.signal(libc::SIGHUP).unwrap();
-    unsafe { libc::kill(libc::getpid(), libc::SIGHUP) };
+    let stop = w.signal(libc::SIGURG).unwrap();
+    unsafe { libc::kill(libc::getpid(), libc::SIGURG) };
     assert_eq!(w.until(BOUND, "stop").unwrap().source, stop);
     drop(child.stdin.take());
     child.wait().unwrap();
@@ -244,7 +244,8 @@ fn port_connects_and_times_out() {
     let addr = l.local_addr().unwrap();
     wait_for_port(addr, BOUND, "listener").unwrap();
     drop(l);
-    let err = wait_for_port(addr, Duration::from_millis(100), "closed port").unwrap_err();
+    let closed = "127.0.0.1:1".parse().unwrap();
+    let err = wait_for_port(closed, Duration::from_millis(100), "closed port").unwrap_err();
     assert!(matches!(err, WaitError::TimedOut { .. }), "{err:?}");
 }
 

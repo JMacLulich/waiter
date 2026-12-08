@@ -4,7 +4,7 @@ mod misc;
 mod platform;
 mod waiter;
 
-pub use group::{spawn_group, GroupChild};
+pub use group::{spawn_group, spawn_member, GroupChild};
 pub use misc::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port};
 pub use waiter::{Fired, SourceId, Waiter};
 
@@ -35,6 +35,11 @@ pub enum WaitError {
         what: String,
         signal: i32,
     },
+    /// A non-signal source other than the leader exit fired (e.g. the starter died).
+    Aborted {
+        what: String,
+        detail: String,
+    },
     /// A caller error, e.g. an empty reason.
     InvalidArgument(&'static str),
     Io(io::Error),
@@ -49,6 +54,7 @@ impl fmt::Display for WaitError {
                 write!(f, "stream closed before READY=1 while waiting for {what}, last state: {last}")
             }
             WaitError::Interrupted { what, signal } => write!(f, "wait for {what} interrupted by signal {signal}"),
+            WaitError::Aborted { what, detail } => write!(f, "wait for {what} aborted: {detail}"),
             WaitError::InvalidArgument(m) => write!(f, "invalid argument: {m}"),
             WaitError::Io(e) => write!(f, "wait failed: {e}"),
         }
@@ -107,7 +113,12 @@ pub fn wait_for_exit(
     if let Some(s) = child.try_wait()? {
         return Ok(s);
     }
-    added?;
+    match added {
+        Ok(()) => {}
+        // ESRCH: already exiting but not yet reapable; wait() returns as soon as it is.
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => return Ok(child.wait()?),
+        Err(e) => return Err(e.into()),
+    }
     match block(&poller, start, bound)? {
         Some(_) => Ok(child.wait()?),
         None => Err(timed_out(

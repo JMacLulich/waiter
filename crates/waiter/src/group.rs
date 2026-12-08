@@ -11,6 +11,8 @@ pub struct GroupChild {
     child: Child,
     grace: Duration,
     done: bool,
+    /// False for a nested member: it shares the outer group, which the outer owner kills.
+    leader: bool,
 }
 
 /// Start `cmd` as the leader of a new process group.
@@ -20,6 +22,18 @@ pub fn spawn_group(cmd: &mut Command) -> io::Result<GroupChild> {
         child,
         grace: Duration::from_secs(1),
         done: false,
+        leader: true,
+    })
+}
+
+/// Start `cmd` in the CURRENT group (a nested owner): only its own pid is ever signalled.
+pub fn spawn_member(cmd: &mut Command) -> io::Result<GroupChild> {
+    let child = cmd.spawn()?;
+    Ok(GroupChild {
+        child,
+        grace: Duration::from_secs(1),
+        done: false,
+        leader: false,
     })
 }
 
@@ -40,7 +54,14 @@ impl GroupChild {
 
     fn signal_group(&self, sig: i32) {
         // SAFETY: killpg on the group this handle created; ESRCH (gone) is fine.
-        unsafe { libc::killpg(self.child.id() as i32, sig) };
+        let pid = self.child.id() as i32;
+        unsafe {
+            if self.leader {
+                libc::killpg(pid, sig)
+            } else {
+                libc::kill(pid, sig)
+            }
+        };
     }
 
     /// TERM the group, wait for the leader (bounded), KILL the rest, reap.
@@ -56,16 +77,18 @@ impl GroupChild {
         self.done = true;
     }
 
-    /// Wait for the leader to exit. SIGTERM/SIGINT to this process, or the bound,
+    /// Wait for the leader to exit. SIGTERM/SIGINT/SIGHUP to this process, or the bound,
     /// ends the wait and kills the whole group.
     pub fn wait(&mut self, bound: Duration, what: &str) -> Result<ExitStatus, WaitError> {
         let mut w = Waiter::new()?;
         w.signal(libc::SIGTERM)?;
         w.signal(libc::SIGINT)?;
+        w.signal(libc::SIGHUP)?;
         self.wait_with(&mut w, bound, what)
     }
 
-    /// Like `wait`, using signal sources already registered on `w`.
+    /// Like `wait`, using the sources already registered on `w`: a signal source ends the wait as
+    /// `Interrupted`, any other source as `Aborted`; both kill the whole group.
     pub fn wait_with(
         &mut self,
         w: &mut Waiter<'_>,
@@ -74,7 +97,7 @@ impl GroupChild {
     ) -> Result<ExitStatus, WaitError> {
         let start = Instant::now();
         let exit = w.exit(self.child.id())?;
-        loop {
+        {
             let left = bound.saturating_sub(start.elapsed());
             let fired = match w.until(left, what) {
                 Ok(f) => f,
@@ -96,6 +119,12 @@ impl GroupChild {
                     signal,
                 });
             }
+            // Any other source (starter death, parent pipe EOF) also kills the group.
+            self.terminate();
+            Err(WaitError::Aborted {
+                what: what.into(),
+                detail: fired.detail,
+            })
         }
     }
 }
