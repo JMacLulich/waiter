@@ -1,4 +1,6 @@
 //! Waits that end on an event, never on a sleep. The deadline only bounds the wait.
+#[cfg(feature = "tokio")]
+pub mod aio;
 mod misc;
 mod platform;
 mod waiter;
