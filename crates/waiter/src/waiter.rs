@@ -86,11 +86,6 @@ impl<'a> Waiter<'a> {
         Ok(SourceId(key))
     }
 
-    /// True if `id` is a signal source of this waiter.
-    pub fn is_signal(&self, id: SourceId) -> bool {
-        matches!(self.kinds.get(id.0), Some(Kind::Signal(_)))
-    }
-
     fn fired(&self, key: usize) -> Fired {
         let (detail, signal) = match self.kinds[key] {
             Kind::Exit(p) => (format!("pid {p} exited"), None),

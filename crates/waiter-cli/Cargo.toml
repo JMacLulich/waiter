@@ -1,6 +1,6 @@
 [package]
 name = "waiter-cli"
-description = "The waiter command line: one owner of process groups and event-based waits"
+description = "The waiter command line: event-based waits"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,8 +10,4 @@ name = "waiter"
 path = "src/main.rs"
 
 [dependencies]
-waiter = { path = "../waiter" }
-libc = "0.2"
-
-[dev-dependencies]
 waiter = { path = "../waiter" }

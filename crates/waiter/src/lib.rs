@@ -1,10 +1,8 @@
 //! Waits that end on an event, never on a sleep. The deadline only bounds the wait.
-mod group;
 mod misc;
 mod platform;
 mod waiter;
 
-pub use group::{spawn_group, spawn_member, GroupChild};
 pub use misc::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port};
 pub use waiter::{Fired, SourceId, Waiter};
 
@@ -14,6 +12,26 @@ use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
+
+/// A bound that means "no deadline": the wait still ends on its event.
+pub const FOREVER: Duration = Duration::from_secs(10 * 365 * 86400);
+
+/// Parse `500ms`, `30s`, `2m`, `1h`; a bare number is seconds.
+pub fn parse_duration(s: &str) -> Result<Duration, String> {
+    let (num, unit) = match s.find(|c: char| c.is_ascii_alphabetic()) {
+        Some(i) => s.split_at(i),
+        None => (s, "s"),
+    };
+    let n: f64 = num.parse().map_err(|_| format!("bad duration {s:?}"))?;
+    let secs = match unit {
+        "ms" => n / 1000.0,
+        "s" => n,
+        "m" => n * 60.0,
+        "h" => n * 3600.0,
+        _ => return Err(format!("bad duration unit in {s:?}")),
+    };
+    Ok(Duration::from_secs_f64(secs))
+}
 
 /// Why a wait did not complete.
 #[derive(Debug)]
@@ -30,16 +48,6 @@ pub enum WaitError {
         what: String,
         last: String,
     },
-    /// A watched signal arrived (SIGTERM/SIGINT) and ended the wait.
-    Interrupted {
-        what: String,
-        signal: i32,
-    },
-    /// A non-signal source other than the leader exit fired (e.g. the starter died).
-    Aborted {
-        what: String,
-        detail: String,
-    },
     /// A caller error, e.g. an empty reason.
     InvalidArgument(&'static str),
     Io(io::Error),
@@ -53,8 +61,6 @@ impl fmt::Display for WaitError {
             WaitError::Closed { what, last } => {
                 write!(f, "stream closed before READY=1 while waiting for {what}, last state: {last}")
             }
-            WaitError::Interrupted { what, signal } => write!(f, "wait for {what} interrupted by signal {signal}"),
-            WaitError::Aborted { what, detail } => write!(f, "wait for {what} aborted: {detail}"),
             WaitError::InvalidArgument(m) => write!(f, "invalid argument: {m}"),
             WaitError::Io(e) => write!(f, "wait failed: {e}"),
         }

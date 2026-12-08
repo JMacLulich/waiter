@@ -103,33 +103,9 @@ fn ready_times_out_with_last_line() {
     child.wait().unwrap();
 }
 
-// ---- step 2: Waiter, process groups, port/file/condition/duration ----
-/// group waits register SIGTERM/SIGINT process-wide; serialize the tests that use them.
-static SIGTERM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-use std::io::BufRead;
+// ---- Waiter, port/file/condition/duration ----
 use std::os::fd::AsFd;
-use waiter::{
-    spawn_group, wait_for_condition, wait_for_duration, wait_for_file, wait_for_port, Waiter,
-};
-
-/// A leader plus a grandchild blocked on stdin, both holding stdout.
-fn tree() -> (waiter::GroupChild, std::process::ChildStdout) {
-    let mut g = spawn_group(
-        sh("cat <&0 & echo READY=1; wait")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped()),
-    )
-    .unwrap();
-    let mut out = g.child_mut().stdout.take().unwrap();
-    wait_for_ready(&mut out, BOUND, "tree ready").unwrap();
-    (g, out)
-}
-
-/// EOF on stdout means every holder (leader and grandchild) is dead.
-fn assert_tree_dead(out: &mut std::process::ChildStdout) {
-    let err = wait_for_ready(out, BOUND, "tree gone").unwrap_err();
-    assert!(matches!(err, WaitError::Closed { .. }), "{err:?}");
-}
+use waiter::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port, Waiter};
 
 #[test]
 fn waiter_returns_first_source_exit_over_signal() {
@@ -174,68 +150,6 @@ fn waiter_timeout_lists_pending_sources() {
     }
     drop(child.stdin.take());
     child.wait().unwrap();
-}
-
-#[test]
-fn group_deadline_kills_whole_tree() {
-    let _sig = SIGTERM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut g, mut out) = tree();
-    let err = g.wait(Duration::from_millis(50), "tree").unwrap_err();
-    assert!(matches!(err, WaitError::TimedOut { .. }), "{err:?}");
-    assert_tree_dead(&mut out);
-}
-
-#[test]
-fn group_sigterm_to_waiter_kills_whole_tree() {
-    let _sig = SIGTERM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut g, mut out) = tree();
-    let mut w = Waiter::new().unwrap();
-    w.signal(libc::SIGTERM).unwrap();
-    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
-    let err = g.wait_with(&mut w, BOUND, "tree").unwrap_err();
-    assert!(
-        matches!(err, WaitError::Interrupted { signal, .. } if signal == libc::SIGTERM),
-        "{err:?}"
-    );
-    assert_tree_dead(&mut out);
-}
-
-#[test]
-fn group_drop_kills_whole_tree() {
-    let _sig = SIGTERM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let (g, mut out) = tree();
-    drop(g);
-    assert_tree_dead(&mut out);
-}
-
-#[test]
-fn group_normal_exit_reaps_and_kills_stragglers() {
-    let _sig = SIGTERM_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut g = spawn_group(
-        sh("cat <&0 & exit 0")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped()),
-    )
-    .unwrap();
-    let mut out = g.child_mut().stdout.take().unwrap();
-    assert_eq!(g.wait(BOUND, "leader").unwrap().code(), Some(0));
-    assert_tree_dead(&mut out);
-}
-
-#[test]
-fn group_child_leads_its_own_group() {
-    let mut g = spawn_group(
-        sh("echo $$ >&2; exec cat")
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )
-    .unwrap();
-    let mut line = String::new();
-    std::io::BufReader::new(g.child_mut().stderr.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert_eq!(line.trim().parse::<u32>().unwrap(), g.id());
-    assert_eq!(unsafe { libc::getpgid(g.id() as i32) } as u32, g.id());
 }
 
 #[test]

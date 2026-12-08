@@ -1,0 +1,19 @@
+[package]
+name = "tree-owner"
+description = "Owns a process tree: spawn in its own group, kill the whole tree on deadline, signal or parent death"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "tree_owner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tree-owner"
+path = "src/main.rs"
+
+[dependencies]
+waiter = { path = "../waiter" }
+libc = "0.2"
+process-wrap = { version = "11", default-features = false, features = ["std", "process-group", "kill-on-drop"] }
