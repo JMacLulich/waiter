@@ -3,8 +3,8 @@
 Status: approved 2026-12-08; moved into this repo 2026-12-09. The Rust crate and CLI
 are implemented; the Python twin is in review (JMacLulich/waiter#1, #2); process-tree
 ownership lives in its own repo, JMacLulich/tree-owner.
-Owner rule: deploy directives D7 "Time-boxes" and deploy-audit C3a / PE-11
-(system-playbooks v1.7.523).
+Owner rule: deploy directives D7 "Time-boxes" and deploy-audit PE-4
+(deploy time-boxes) (system-playbooks v1.7.523).
 
 ## Problem
 
@@ -26,11 +26,11 @@ sleeps and nothing re-checks, except the one source that has no OS event
 |---|---|---|---|
 | `exit(pid)` | the process exits; returns its status | kqueue `EVFILT_PROC` / `NOTE_EXIT` | `pidfd_open` fd readable, then `waitid` |
 | `signal(sig)` | SIGTERM, SIGINT, SIGHUP or SIGCHLD arrives | kqueue `EVFILT_SIGNAL` | `signalfd` or a `signal-hook` self-pipe |
-| `ready(socket)` | a process we started sends `READY=1` | Unix datagram socket readable | same |
+| `ready(pipe)` | a process we started prints a `READY=1` line | pipe readable | same |
 | `line(pipe, pattern)` | a third-party process prints its ready line | pipe readable | same |
 | `port(addr)` | a TCP connect succeeds | non-blocking connect, writable event | same |
 | `file(path)` | the file is created or changed | kqueue `EVFILT_VNODE` (via `notify`) | inotify (via `notify`) |
-| `condition(fn)` | a check returns true (HTTP 200, a row exists) | re-check, 50 ms doubling to 1 s | same |
+| `condition(fn)` | a check returns true (HTTP 200, a row exists) | re-check at the caller's fixed interval | same |
 | deadline | the bound passes | the same blocking call's timeout | same |
 
 `condition` is the only polling source. It exists for things no OS event
@@ -39,12 +39,13 @@ covers. When we own the producer, the fix is for the producer to send
 
 ## Readiness protocol
 
-We use systemd's `sd_notify` convention, so third-party tools already speak it:
-the waiter creates a Unix datagram socket, starts the process with
-`NOTIFY_SOCKET=<path>` in its environment, and the process sends `READY=1`
-(optionally `STATUS=<text>`) when it can serve. Every server we own (Rigby
-daemons, test fakes, the neuma test stack) sends it. A process we don't own
-uses `line(pipe, pattern)` on the ready line it already prints.
+`READY=1` is a line on a pipe, in both twins (Rust `lib.rs`, Python `wait_for_ready`): the
+process we started prints `READY=1` on a pipe we read (optionally after other lines). It is
+not systemd's `sd_notify` datagram on `NOTIFY_SOCKET`, so third-party tools that speak real
+`sd_notify` do not work with it. Every server we own (Rigby daemons, test fakes, the neuma
+test stack) prints it. A process we don't own uses `line(pipe, pattern)` on the ready line
+it already prints. The Python helper reads the raw fd: pass an unread pipe and do not read
+it afterwards. A datagram socket is possible later; it is not implemented.
 
 ## API (Rust crate `waiter`)
 
@@ -62,12 +63,12 @@ match w.until(bound, "neuma api ready")? {
 
 Helpers cover the common shapes. Each takes the bound and a `what` string.
 
-- `wait_for_exit(child, bound, what) -> ExitStatus`
+- `wait_for_exit(child, bound, what) -> ExitStatus` (Python: takes a `Popen`; `wait_for_pid_exit(pid, ...)` is the bare-pid form and returns `None`)
 - `wait_for_ready(child, bound, what)`: READY=1, or fails at once if the child
   exits first
 - `wait_for_port(addr, owner, bound, what)`
 - `wait_for_file(path, bound, what)`
-- `wait_for_condition(check, bound, what)`
+- `wait_for_condition(check, bound, what, interval)`: `interval` is required and fixed, in both twins. Python retries only `retry_on=(OSError, AssertionError)`; any other exception from the check raises at once
 - `wait_for_duration(d, reason)`: only where time is the condition (canary or
   soak window, provider `Retry-After`, rate-limit spacing, a test of timeout
   behaviour). The reason is required and goes to the timing log.
@@ -117,7 +118,7 @@ In review as JMacLulich/waiter#1 and #2. Same sources and helper names, standard
 - process exit: `select.kqueue` with `KQ_FILTER_PROC` / `KQ_NOTE_EXIT` on macOS,
   `os.pidfd_open` on Linux
 - signals: `signal.set_wakeup_fd`
-- READY=1: a `socket.AF_UNIX` / `SOCK_DGRAM` socket
+- READY=1: a line on a pipe (as in the Rust twin)
 
 Playwright tests need no wrapper. They use web-first assertions,
 `expect.poll` and `waitForResponse`, never `waitForTimeout`.
@@ -137,7 +138,7 @@ The tests use real processes, sockets, signals and files, with no mocks:
 - the deadline error names what, bound, elapsed and last state;
 - SIGTERM to the waiting process ends the wait and reaps the child.
 
-Only the `condition` backoff schedule uses a fake clock.
+There is no backoff schedule: `condition` polls at the caller's fixed interval, so there is no fake-clock test.
 
 ## Rollout
 
@@ -151,7 +152,7 @@ Each step is one PR of 150 lines or fewer.
 5. Rigby adopts it: move its sleeps one area per PR, compose supervision
    first; report the seconds saved per suite run from the timing log. The lint
    check runs warn-only, then fails the build once none are left.
-6. Neuma and lullafi adopt it through their deploy-audit C3a units; neuma's
+6. Neuma and lullafi adopt it through their deploy-audit PE-4 units; neuma's
    67 Rust and 54 Python sleeps first.
 7. The Linux platform module, tested in a container on pathfinder.
 

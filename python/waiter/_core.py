@@ -1,3 +1,4 @@
+import contextlib
 import os
 import selectors
 import socket
@@ -30,6 +31,14 @@ class WaitClosed(WaitError):
         super().__init__(f"stream closed before READY=1 while waiting for {what}, last state: {last}")
 
 
+class WaitSystemError(WaitError):
+    """An OS call failed (permission, missing directory, bad fd). The OSError is __cause__."""
+
+
+class WaitUnsupported(WaitError, NotImplementedError):
+    """No event source on this platform. Never retried, never turned into a sleep."""
+
+
 class InvalidArgument(WaitError, ValueError):
     """A caller error, e.g. an empty reason."""
 
@@ -53,78 +62,107 @@ def _pause(seconds):
     threading.Event().wait(seconds)  # a timer wait, only used by the polling helpers
 
 
-def wait_for_exit(proc_or_pid, bound, what):
-    """Wait for a Popen (reaped, returns returncode) or any pid (returns None) to exit."""
-    clock = _Clock(bound, what)
-    proc = proc_or_pid if isinstance(proc_or_pid, subprocess.Popen) else None
-    pid = proc.pid if proc else int(proc_or_pid)
-    if proc and proc.poll() is not None:
-        return proc.returncode
+@contextlib.contextmanager
+def _os_errors(what):
+    """Raw OS errors and NotImplementedError leave as WaitError subclasses; our own errors pass through."""
+    try:
+        yield
+    except WaitError:
+        raise  # WaitTimeout is also a TimeoutError (an OSError): never re-wrap it
+    except NotImplementedError as e:
+        raise WaitUnsupported(f"{what}: {e}") from e
+    except OSError as e:
+        raise WaitSystemError(f"{what}: {e!r}") from e
+
+
+def _exit(pid, clock):
     if not _platform.exit_wait(pid, clock.left()):
         raise clock.timeout(f"pid {pid} still running")
-    return proc.wait() if proc else None
+
+
+def wait_for_exit(proc, bound, what):
+    """Wait for a Popen to exit; it is reaped and its returncode returned."""
+    clock = _Clock(bound, what)
+    with _os_errors(what):
+        if proc.poll() is None:
+            _exit(proc.pid, clock)
+        return proc.wait()
+
+
+def wait_for_pid_exit(pid, bound, what):
+    """Wait for any pid to exit. Returns None: the status of a process that is not our child is unknown.
+    A pid that is our own child is not reaped here (use wait_for_exit with its Popen)."""
+    clock = _Clock(bound, what)
+    with _os_errors(what):
+        _exit(int(pid), clock)
 
 
 def wait_for_ready(reader, bound, what):
-    """Return when the reader yields a READY=1 line (sd_notify style)."""
+    """Return when the reader yields a READY=1 line (pipe protocol: the process prints READY=1, as in the
+    Rust twin; not the sd_notify datagram). Pass an unread pipe and do not read it afterwards: this reads the
+    raw fd in chunks, so output after READY=1 is consumed, and bytes the caller's own buffer holds are not seen.
+    A final READY=1 with no newline before end of stream counts."""
     clock, buf, last = _Clock(bound, what), b"", "no output"
-    fd = reader.fileno()
-    with selectors.DefaultSelector() as sel:
+    with _os_errors(what), selectors.DefaultSelector() as sel:
+        fd = reader.fileno()
         sel.register(fd, selectors.EVENT_READ)
         while True:
             if not sel.select(clock.left()):
                 raise clock.timeout(last)
             data = os.read(fd, 4096)
+            *lines, buf = (buf + data).split(b"\n")
             if not data:
-                raise WaitClosed(what, last)
-            buf += data
-            *lines, buf = buf.split(b"\n")
+                lines.append(buf)  # the unterminated final line
             for line in lines:
                 last = line.decode(errors="replace").strip() or last
                 if last == "READY=1":
                     return
+            if not data:
+                raise WaitClosed(what, last)
 
 
-def wait_for_condition(check, bound, what, interval=None):
-    """The only polling helper. check() truthy ends the wait; a raise is the last state.
-    Polls every interval, or 50 ms doubling to 1 s."""
-    clock, step, last = _Clock(bound, what), interval or 0.05, "check not yet true"
+def wait_for_condition(check, bound, what, interval, retry_on=(OSError, AssertionError)):
+    """The only polling helper. A truthy check() ends the wait and is returned. check() is re-run every
+    interval (seconds, required, fixed). An exception in retry_on is the last state and is retried until the
+    bound; any other exception propagates at once."""
+    clock, last = _Clock(bound, what), "check not yet true"
     while True:
         try:
             result = check()
             if result:
                 return result
             last = f"check returned {result!r}"
-        except Exception as e:
+        except retry_on as e:
             last = repr(e)
         left = clock.left()
         if left == 0:
             raise clock.timeout(last)
-        _pause(step if left is None else min(step, left))
-        if interval is None:
-            step = min(step * 2, 1.0)
+        _pause(interval if left is None else min(interval, left))
 
 
-def _connect(addr):
-    with socket.create_connection(addr, timeout=1):
+def _connect(addr, deadline):
+    with socket.create_connection(addr, timeout=min(1.0, max(deadline - time.monotonic(), 0.001))):
         return True
 
 
 def wait_for_port(addr, bound, what):
-    """addr is (host, port). A refused connect has no event, so this polls."""
-    return wait_for_condition(lambda: _connect(addr), bound, what)
+    """addr is (host, port). A refused connect has no event, so this polls every 50 ms; each connect is
+    clamped to the time left."""
+    deadline = time.monotonic() + bound
+    return wait_for_condition(lambda: _connect(addr, deadline), bound, what, 0.05)
 
 
 def wait_for_file(path, bound, what):
     """Return when path exists, woken by a kqueue watch on its directory."""
     clock, path = _Clock(bound, what), os.fspath(path)
-    watch = _platform.dir_watch(os.path.dirname(os.path.abspath(path)))
-    try:
-        while not os.path.exists(path):
-            if not watch.wait(clock.left()):
-                raise clock.timeout(f"{path} does not exist")
-    finally:
-        watch.close()
+    with _os_errors(what):
+        watch = _platform.dir_watch(os.path.dirname(os.path.abspath(path)))
+        try:
+            while not os.path.exists(path):
+                if not watch.wait(clock.left()):
+                    raise clock.timeout(f"{path} does not exist")
+        finally:
+            watch.close()
 
 
 def wait_for_duration(d, reason):

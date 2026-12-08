@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "waiter"
+name = "event-waiter"
 version = "0.1.0"
 description = "Waits that end on an event, not a clock (Python twin of the waiter crate)"
 requires-python = ">=3.12"

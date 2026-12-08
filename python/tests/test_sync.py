@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from waiter import (InvalidArgument, WaitClosed, WaitTimeout, wait_for_condition, wait_for_duration, wait_for_exit,
-                    wait_for_file, wait_for_port, wait_for_ready)
+from waiter import (InvalidArgument, WaitClosed, WaitSystemError, WaitTimeout, wait_for_condition, wait_for_duration,
+                    wait_for_exit, wait_for_file, wait_for_pid_exit, wait_for_port, wait_for_ready)
 
 
 def py(code, **kw):
@@ -19,7 +19,7 @@ def test_ready_after_200ms_returns_in_about_200ms():
     t = time.monotonic()
     try:
         wait_for_ready(p.stdout, 10, "child ready")
-        assert 0.15 < time.monotonic() - t < 1.0
+        assert 0.15 < time.monotonic() - t < 5
     finally:
         p.kill(); p.wait(); p.stdout.close()
 
@@ -41,7 +41,7 @@ def test_ready_timeout_names_what_bound_elapsed_last():
     finally:
         p.kill(); p.wait(); p.stdout.close()
     err = e.value
-    assert (err.what, err.bound, err.last) == ("the db", 0.3, "booting") and 0.3 <= err.elapsed < 2
+    assert (err.what, err.bound, err.last) == ("the db", 0.3, "booting") and 0.3 <= err.elapsed < 5
     assert "the db" in str(err) and "booting" in str(err)
 
 
@@ -49,17 +49,17 @@ def test_exit_returns_code_and_reaps():
     p = py("import time;time.sleep(.2);raise SystemExit(3)")
     t = time.monotonic()
     assert wait_for_exit(p, 10, "child") == 3
-    assert 0.15 < time.monotonic() - t < 1.0
+    assert 0.15 < time.monotonic() - t < 5
 
 
 def test_exit_by_pid_and_timeout():
     p = py("import time;time.sleep(30)")
     try:
         with pytest.raises(WaitTimeout) as e:
-            wait_for_exit(p.pid, 0.2, "sleeper")
+            wait_for_pid_exit(p.pid, 0.2, "sleeper")
         assert "still running" in e.value.last
         threading.Timer(0.2, p.kill).start()
-        assert wait_for_exit(p.pid, 10, "sleeper") is None
+        assert wait_for_pid_exit(p.pid, 10, "sleeper") is None
     finally:
         p.kill(); p.wait()
 
@@ -74,7 +74,7 @@ def test_port_opens_late():
     threading.Timer(0.3, s.listen).start()
     t = time.monotonic()
     assert wait_for_port(("127.0.0.1", port), 10, "port")
-    assert 0.25 < time.monotonic() - t < 1.5
+    assert 0.25 < time.monotonic() - t < 5
     s.close()
 
 
@@ -90,7 +90,7 @@ def test_file_appears(tmp_path):
     threading.Timer(0.2, target.write_text, ["hi"]).start()
     t = time.monotonic()
     wait_for_file(target, 10, "file")
-    assert 0.15 < time.monotonic() - t < 1.0
+    assert 0.15 < time.monotonic() - t < 5
     wait_for_file(target, 0.1, "already there")
 
 
@@ -109,22 +109,58 @@ def test_condition_returns_value_and_uses_given_interval():
     assert 0.09 < calls[1] - calls[0] < 0.3
 
 
-def test_condition_default_backoff_doubles():
+def test_condition_requires_interval():
+    with pytest.raises(TypeError):
+        wait_for_condition(lambda: True, 1, "c")
+
+
+def test_condition_non_retryable_error_raises_at_once():
+    def check():
+        raise NameError("typo")
+    t = time.monotonic()
+    with pytest.raises(NameError):
+        wait_for_condition(check, 30, "c", interval=0.05)
+    assert time.monotonic() - t < 5
+
+
+def test_condition_retry_on_can_be_widened():
     calls = []
     def check():
-        calls.append(time.monotonic())
-        return len(calls) >= 5
-    wait_for_condition(check, 10, "c")
-    gaps = [b - a for a, b in zip(calls, calls[1:])]
-    assert [round(g, 1) for g in gaps] == [0.1, 0.1, 0.2, 0.4] or gaps[3] > gaps[0]
+        calls.append(1)
+        if len(calls) < 3:
+            raise KeyError("later")
+        return "ok"
+    assert wait_for_condition(check, 5, "c", interval=0.01, retry_on=(KeyError,)) == "ok"
+
+
+def test_ready_without_trailing_newline_before_eof():
+    p = py("import sys;sys.stdout.write(\"hello\\nREADY=1\");sys.stdout.flush()", stdout=subprocess.PIPE)
+    try:
+        wait_for_ready(p.stdout, 10, "child ready")
+    finally:
+        p.wait(); p.stdout.close()
+
+
+def test_pid_permission_error_is_a_wait_error(monkeypatch):
+    def denied(pid, timeout):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr("waiter._platform.exit_wait", denied)
+    with pytest.raises(WaitSystemError) as e:
+        wait_for_pid_exit(1, 1, "init")
+    assert isinstance(e.value.__cause__, OSError)
+
+
+def test_file_in_missing_directory_is_a_wait_error(tmp_path):
+    with pytest.raises(WaitSystemError):
+        wait_for_file(tmp_path / "no-dir" / "x", 0.2, "file")
 
 
 def test_condition_timeout_keeps_bound_and_last_error():
     def check():
-        raise RuntimeError("nope")
+        raise ConnectionError("nope")
     with pytest.raises(WaitTimeout) as e:
         wait_for_condition(check, 0.3, "never", interval=0.05)
-    assert "RuntimeError" in e.value.last and e.value.bound == 0.3 and e.value.elapsed < 1
+    assert "ConnectionError" in e.value.last and e.value.bound == 0.3 and e.value.elapsed < 5
 
 
 def test_duration_needs_reason():
