@@ -4,6 +4,10 @@ Waits that end on an event, not a clock. A Rust crate (Python twin later) that
 blocks on the operating system event queue (kqueue on macOS) and returns the
 moment a process exits, a signal arrives or a child says it is ready.
 
+## Names
+
+The bare name `waiter` is taken on PyPI and crates.io, so the packages are published as `event-waiter` (crate, `crates/waiter`) and `event-waiter-cli` (`crates/waiter-cli`); the Python distribution is `event-waiter` too. The library name stays `waiter` (`use waiter::...`, `import waiter`) and the binary is `waiter`, so call sites do not change. Depend on it as `event-waiter = { git = "...", tag = "..." }`.
+
 ## The one rule
 
 Wait on a signal, never a sleep. A deadline is a bound on the wait, not the

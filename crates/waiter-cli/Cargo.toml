@@ -1,5 +1,5 @@
 [package]
-name = "waiter-cli"
+name = "event-waiter-cli"
 description = "The waiter command line: event-based waits"
 version.workspace = true
 edition.workspace = true
@@ -10,4 +10,4 @@ name = "waiter"
 path = "src/main.rs"
 
 [dependencies]
-waiter = { path = "../waiter" }
+event-waiter = { path = "../waiter" }
