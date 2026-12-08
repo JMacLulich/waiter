@@ -46,7 +46,9 @@ the waiter creates a Unix datagram socket, starts the process with
 daemons, test fakes, the neuma test stack) sends it. A process we don't own
 uses `line(pipe, pattern)` on the ready line it already prints.
 
-## API (Rust crate `waiter`)
+## API (Rust crate `event-waiter`, library name `waiter`)
+
+The bare name `waiter` is taken on PyPI and crates.io. Cargo packages are `event-waiter` and `event-waiter-cli`, the Python distribution is `event-waiter`; the lib name (`use waiter::`), the Python import (`import waiter`) and the binary (`waiter`) keep the short name.
 
 ```rust
 let mut w = Waiter::new()?;
