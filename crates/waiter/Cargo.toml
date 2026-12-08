@@ -1,0 +1,10 @@
+[package]
+name = "waiter"
+description = "Waits that end on an event (process exit, signal, READY=1), never on a sleep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+polling = "3"
+libc = "0.2"
