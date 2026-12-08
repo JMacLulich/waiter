@@ -20,7 +20,7 @@ USAGE
 
 DUR is a number with a unit: 500ms, 30s, 2m, 1h (a bare number is seconds).
 No --timeout means a 10 year bound (the wait still ends on its event).
-Process-tree ownership (run, kill-group) is the separate `tree-owner` command.
+Process-tree ownership (run, kill-group) is the separate tree-owner command (JMacLulich/tree-owner).
 ";
 
 #[derive(Default)]
