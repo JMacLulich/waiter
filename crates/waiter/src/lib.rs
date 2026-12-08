@@ -1,5 +1,12 @@
 //! Waits that end on an event, never on a sleep. The deadline only bounds the wait.
+mod group;
+mod misc;
 mod platform;
+mod waiter;
+
+pub use group::{spawn_group, GroupChild};
+pub use misc::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port};
+pub use waiter::{Fired, SourceId, Waiter};
 
 use polling::{Event, Events, PollMode, Poller};
 use std::fmt;
@@ -23,6 +30,13 @@ pub enum WaitError {
         what: String,
         last: String,
     },
+    /// A watched signal arrived (SIGTERM/SIGINT) and ended the wait.
+    Interrupted {
+        what: String,
+        signal: i32,
+    },
+    /// A caller error, e.g. an empty reason.
+    InvalidArgument(&'static str),
     Io(io::Error),
 }
 
@@ -34,6 +48,8 @@ impl fmt::Display for WaitError {
             WaitError::Closed { what, last } => {
                 write!(f, "stream closed before READY=1 while waiting for {what}, last state: {last}")
             }
+            WaitError::Interrupted { what, signal } => write!(f, "wait for {what} interrupted by signal {signal}"),
+            WaitError::InvalidArgument(m) => write!(f, "invalid argument: {m}"),
             WaitError::Io(e) => write!(f, "wait failed: {e}"),
         }
     }
@@ -48,7 +64,7 @@ impl From<io::Error> for WaitError {
 }
 
 /// Block once on the queue until an event fires or `bound` (from `start`) passes.
-fn block(poller: &Poller, start: Instant, bound: Duration) -> io::Result<Option<usize>> {
+pub(crate) fn block(poller: &Poller, start: Instant, bound: Duration) -> io::Result<Option<usize>> {
     let mut events = Events::new();
     loop {
         let Some(left) = bound.checked_sub(start.elapsed()) else {
@@ -66,7 +82,7 @@ fn block(poller: &Poller, start: Instant, bound: Duration) -> io::Result<Option<
     }
 }
 
-fn timed_out(what: &str, bound: Duration, start: Instant, last: String) -> WaitError {
+pub(crate) fn timed_out(what: &str, bound: Duration, start: Instant, last: String) -> WaitError {
     WaitError::TimedOut {
         what: what.into(),
         bound,

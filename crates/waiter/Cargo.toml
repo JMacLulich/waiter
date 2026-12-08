@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 polling = "3"
 libc = "0.2"
+notify = { version = "8", default-features = false, features = ["macos_kqueue"] }

@@ -10,7 +10,7 @@ Wait on a signal, never a sleep. A deadline is a bound on the wait, not the
 wait itself: a healthy run returns as soon as the event fires, and a breach
 fails with an error naming what was waited for and for how long.
 
-## API (step 1, macOS)
+## API (macOS)
 
 | Item | Returns when |
 |---|---|
@@ -18,6 +18,13 @@ fails with an error naming what was waited for and for how long.
 | `SignalWatch::new(&[sig])` then `.wait(bound, what) -> Result<i32, WaitError>` | one of the signals arrives (kqueue `EVFILT_SIGNAL`); register first, then act |
 | `wait_for_signal(&[sig], bound, what) -> Result<i32, WaitError>` | one-shot `SignalWatch` |
 | `wait_for_ready(&mut reader, bound, what) -> Result<(), WaitError>` | the reader yields a `READY=1` line (sd_notify style) |
+
+| `Waiter::new()` then `exit(pid)`, `signal(sig)`, `ready(fd)`, `until(bound, what) -> Fired` | the first registered source fires |
+| `spawn_group(cmd) -> GroupChild`, `.wait(bound, what)`, `.wait_with(&mut Waiter, ..)` | the leader exits; on the bound, SIGTERM/SIGINT or drop the whole process group is TERMed, KILLed and reaped |
+| `wait_for_port(addr, bound, what)` | a TCP connect succeeds (retries every 50 ms: a refused connect has no event) |
+| `wait_for_file(path, bound, what)` | the file exists (kqueue watch on its directory via `notify`) |
+| `wait_for_condition(check, bound, interval, what)` | last resort: `check` returns Ok, polled every `interval` (named in the error) |
+| `wait_for_duration(d, reason)` | only where time is the condition; empty reason is an error |
 
 `WaitError` is `TimedOut { what, bound, elapsed, last }`, `Closed { what, last }`
 (reader ended before READY=1) or `Io`. Linux is not supported yet: the build
