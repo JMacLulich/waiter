@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "event-waiter"
-version = "0.1.0"
+version = "0.4.0"
 description = "Waits that end on an event, not a clock (Python twin of the waiter crate)"
 requires-python = ">=3.12"
 license = "MIT"

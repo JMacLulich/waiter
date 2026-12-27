@@ -22,6 +22,7 @@ fails with an error naming what was waited for and for how long.
 | `SignalWatch::new(&[sig])` then `.wait(bound, what) -> Result<i32, WaitError>` | one of the signals arrives (kqueue `EVFILT_SIGNAL`); register first, then act |
 | `wait_for_signal(&[sig], bound, what) -> Result<i32, WaitError>` | one-shot `SignalWatch` |
 | `wait_for_ready(&mut reader, bound, what) -> Result<(), WaitError>` | the reader yields a `READY=1` line (sd_notify style) |
+| `wait_for_stream(&mut reader, bound, quiet, until, what) -> Result<(StreamEnd, Vec<u8>), WaitError>` | `until(received)` holds (`Matched`), end of stream (`Ended`), or `quiet` passes with nothing received (`Quiet`) |
 
 | `Waiter::new()` then `exit(pid)`, `signal(sig)`, `ready(fd)`, `until(bound, what) -> Fired` | the first registered source fires |
 | `wait_for_port(addr, bound, what)` | a TCP connect succeeds (retries every 50 ms: a refused connect has no event) |
@@ -38,10 +39,14 @@ Design: [docs/DESIGN.md](docs/DESIGN.md).
 ## Async (tokio)
 
 Enable the `tokio` feature (`event-waiter = { ..., features = ["tokio"] }`) for `waiter::aio`:
-`wait_for_port`, `wait_for_condition` (async closure, required `interval`; every `Err(state)` is retried until the bound),
+`wait_for_stream` (any `AsyncRead`), `wait_for_port`, `wait_for_condition` (async closure, required `interval`; every `Err(state)` is retried until the bound),
 `wait_for_exit` (on `tokio::process::Child`; a timeout leaves the child running) and `wait_for_file` (directory watch, no polling).
 Each takes a bound and fails with `WaitError::TimedOut`. They use tokio's timer, never a thread sleep, so they do not block the runtime and
 `#[tokio::test(start_paused = true)]` fires a timeout without wall time. For waits inside one process use tokio's own `Notify`/`watch`.
+
+## Streams (Python)
+
+`wait_for_stream(receive, bound, what, *, until=None, quiet=None, ended=())` returns `StreamResult(reason, items)`, with `reason` one of `"matched"`, `"ended"`, `"quiet"`. `receive` is a zero-argument callable (`lambda: sock.recv(65536)`, `ws.recv`) or an iterable; `waiter.aio.wait_for_stream` takes async ones. The stream ends on `b""`, end of iteration, `EOFError` or an exception listed in `ended` (e.g. the websocket library's closed error). The sync form calls `receive` on a helper thread, so after `"quiet"` or a timeout close the source.
 
 ## The `waiter` command (crates/waiter-cli)
 

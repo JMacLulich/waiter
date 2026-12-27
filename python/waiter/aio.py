@@ -8,7 +8,34 @@ import asyncio
 import contextlib
 import inspect
 
-from ._core import InvalidArgument, _Clock
+from ._core import InvalidArgument, StreamResult, _Clock, _received, _window
+
+
+async def wait_for_stream(receive, bound, what, *, until=None, quiet=None, ended=()):
+    """Async twin of waiter.wait_for_stream. receive is an async zero-argument callable (websocket.recv,
+    queue.get) or an async iterable. A receive still pending at "quiet" or WaitTimeout is cancelled; that
+    closes an async generator."""
+    clock, items = _Clock(bound, what), []
+    if not callable(receive):
+        receive = aiter(receive).__anext__
+    while True:
+        seconds, silent = _window(clock, quiet, items)
+        try:
+            async with asyncio.timeout(seconds) as scope:
+                item = await receive()
+        except Exception as e:
+            if scope.expired():
+                if silent:
+                    return StreamResult("quiet", items)
+                raise clock.timeout(_received(items)) from None
+            if isinstance(e, (StopAsyncIteration, EOFError, *ended)):
+                return StreamResult("ended", items)
+            raise
+        if item == b"":
+            return StreamResult("ended", items)
+        items.append(item)
+        if until is not None and until(items):
+            return StreamResult("matched", items)
 
 
 async def _run(check):

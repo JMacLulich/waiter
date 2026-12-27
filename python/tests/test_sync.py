@@ -7,7 +7,8 @@ import time
 import pytest
 
 from waiter import (InvalidArgument, WaitClosed, WaitSystemError, WaitTimeout, wait_for_condition, wait_for_duration,
-                    wait_for_exit, wait_for_file, wait_for_pid_exit, wait_for_port, wait_for_ready)
+                    wait_for_exit, wait_for_file, wait_for_pid_exit, wait_for_port, wait_for_ready,
+                    wait_for_stream)
 
 
 def py(code, **kw):
@@ -167,3 +168,39 @@ def test_duration_needs_reason():
     with pytest.raises(InvalidArgument):
         wait_for_duration(0.01, "  ")
     wait_for_duration(0.01, "cooldown")
+
+
+def test_stream_returns_on_match_end_and_quiet_without_reading_further():
+    a, b = socket.socketpair()
+    with a, b:
+        b.sendall(b"ab")
+        got = wait_for_stream(lambda: a.recv(1), 10, "b", until=lambda items: items[-1] == b"a")
+        assert got == ("matched", [b"a"])
+        assert wait_for_stream(lambda: a.recv(65536), 10, "silence", quiet=0.1) == ("quiet", [b"b"])
+    a, b = socket.socketpair()
+    with a, b:
+        b.sendall(b"bye")
+        b.shutdown(socket.SHUT_WR)
+        assert wait_for_stream(lambda: a.recv(65536), 10, "close") == ("ended", [b"bye"])
+    assert wait_for_stream(iter([1, 2]), 10, "iterable") == ("ended", [1, 2])
+
+
+def test_stream_times_out_on_a_blocked_receive_and_on_endless_data():
+    release = threading.Event()
+    try:
+        with pytest.raises(WaitTimeout) as e:
+            wait_for_stream(release.wait, 0.2, "blocked", quiet=5)
+        assert "0 received" in e.value.last
+    finally:
+        release.set()
+    with pytest.raises(WaitTimeout) as e:
+        wait_for_stream(lambda: "tick", 0.2, "busy", quiet=0.1)
+    assert "tick" in e.value.last
+
+
+def test_stream_receive_errors_propagate_unless_declared_as_the_end():
+    def reset():
+        raise ConnectionResetError("reset")
+    with pytest.raises(ConnectionResetError):
+        wait_for_stream(reset, 5, "reset")
+    assert wait_for_stream(reset, 5, "reset", ended=(ConnectionResetError,)) == ("ended", [])

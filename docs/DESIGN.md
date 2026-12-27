@@ -68,6 +68,7 @@ Helpers cover the common shapes. Each takes the bound and a `what` string.
 - `wait_for_exit(child, bound, what) -> ExitStatus` (Python: takes a `Popen`; `wait_for_pid_exit(pid, ...)` is the bare-pid form and returns `None`)
 - `wait_for_ready(child, bound, what)`: READY=1, or fails at once if the child
   exits first
+- `wait_for_stream(reader, bound, quiet, until, what)`: predicate over the data received, end of stream, or a quiet window with nothing received (Python: `wait_for_stream(receive, bound, what, until=, quiet=, ended=)`, over a callable or iterable)
 - `wait_for_port(addr, owner, bound, what)`
 - `wait_for_file(path, bound, what)`
 - `wait_for_condition(check, bound, what, interval)`: `interval` is required and fixed, in both twins. Python retries only `retry_on=(OSError, AssertionError)`; any other exception from the check raises at once

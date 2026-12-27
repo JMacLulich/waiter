@@ -1,6 +1,11 @@
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use waiter::{wait_for_exit, wait_for_ready, wait_for_signal, SignalWatch, WaitError};
+use waiter::{
+    wait_for_exit, wait_for_ready, wait_for_signal, wait_for_stream, SignalWatch, StreamEnd,
+    WaitError,
+};
 
 const BOUND: Duration = Duration::from_secs(30);
 
@@ -210,4 +215,31 @@ fn duration_requires_a_reason() {
     let err = wait_for_duration(Duration::ZERO, "  ").unwrap_err();
     assert!(matches!(err, WaitError::InvalidArgument(_)), "{err:?}");
     wait_for_duration(Duration::ZERO, "test: reason given").unwrap();
+}
+
+#[test]
+fn stream_returns_on_match_quiet_and_end() {
+    let (mut reader, mut writer) = UnixStream::pair().unwrap();
+    writer.write_all(b"hello").unwrap();
+    let got =
+        wait_for_stream(&mut reader, BOUND, None, |b| b.ends_with(b"hello"), "hello").unwrap();
+    assert_eq!(got, (StreamEnd::Matched, b"hello".to_vec()));
+    let quiet = Some(Duration::from_millis(100));
+    let got = wait_for_stream(&mut reader, BOUND, quiet, |_| false, "silence").unwrap();
+    assert_eq!(got, (StreamEnd::Quiet, Vec::new()));
+    writer.write_all(b"bye").unwrap();
+    drop(writer);
+    let got = wait_for_stream(&mut reader, BOUND, None, |_| false, "close").unwrap();
+    assert_eq!(got, (StreamEnd::Ended, b"bye".to_vec()));
+}
+
+#[test]
+fn stream_times_out_before_a_longer_quiet_window() {
+    let (mut reader, _writer) = UnixStream::pair().unwrap();
+    let bound = Duration::from_millis(100);
+    let err = wait_for_stream(&mut reader, bound, Some(BOUND), |_| false, "silent").unwrap_err();
+    assert!(
+        matches!(&err, WaitError::TimedOut { last, .. } if last.contains("0 bytes")),
+        "{err}"
+    );
 }

@@ -6,7 +6,7 @@ import time
 import pytest
 
 from waiter import InvalidArgument, WaitTimeout
-from waiter.aio import wait_for_condition, wait_for_duration, wait_for_exit, wait_for_port
+from waiter.aio import wait_for_condition, wait_for_duration, wait_for_exit, wait_for_port, wait_for_stream
 
 
 async def test_condition_sync_and_async_checks():
@@ -108,3 +108,32 @@ async def test_duration_needs_reason():
     with pytest.raises(InvalidArgument):
         await wait_for_duration(0.01, " ")
     await wait_for_duration(0.01, "cooldown")
+
+
+async def test_stream_match_quiet_and_end():
+    q = asyncio.Queue()
+    for item in ("a", "b"):
+        q.put_nowait(item)
+    assert await wait_for_stream(q.get, 10, "a", until=lambda items: "a" in items) == ("matched", ["a"])
+    assert await wait_for_stream(q.get, 10, "silence", quiet=0.1) == ("quiet", ["b"])
+
+    async def source():
+        yield 1
+        yield 2
+    assert await wait_for_stream(source(), 10, "iterator") == ("ended", [1, 2])
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"bye")
+    reader.feed_eof()
+    assert await wait_for_stream(lambda: reader.read(65536), 10, "eof") == ("ended", [b"bye"])
+
+
+async def test_stream_timeout_and_errors():
+    with pytest.raises(WaitTimeout) as e:
+        await wait_for_stream(asyncio.Queue().get, 0.2, "silent", quiet=5)
+    assert "0 received" in e.value.last
+
+    async def reset():
+        raise ConnectionResetError("reset")
+    with pytest.raises(ConnectionResetError):
+        await wait_for_stream(reset, 5, "reset")
+    assert await wait_for_stream(reset, 5, "reset", ended=(ConnectionResetError,)) == ("ended", [])
