@@ -2,16 +2,20 @@
 #[cfg(feature = "tokio")]
 pub mod aio;
 mod misc;
+#[cfg(feature = "process")]
 mod platform;
+#[cfg(feature = "process")]
 mod waiter;
 
 pub use misc::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port};
+#[cfg(feature = "process")]
 pub use waiter::{Fired, SourceId, Waiter};
 
 use polling::{Event, Events, PollMode, Poller};
 use std::fmt;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd};
+#[cfg(feature = "process")]
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
@@ -105,6 +109,7 @@ pub(crate) fn timed_out(what: &str, bound: Duration, start: Instant, last: Strin
     }
 }
 
+#[cfg(feature = "process")]
 /// Wait for `child` to exit and reap it.
 pub fn wait_for_exit(
     child: &mut Child,
@@ -138,6 +143,7 @@ pub fn wait_for_exit(
     }
 }
 
+#[cfg(feature = "process")]
 /// Registers for signals; they are ignored (not fatal) while the watch lives.
 /// Register first, then cause the signal, then `wait`: nothing is missed.
 pub struct SignalWatch {
@@ -145,6 +151,7 @@ pub struct SignalWatch {
     saved: Vec<(i32, libc::sighandler_t)>,
 }
 
+#[cfg(feature = "process")]
 impl SignalWatch {
     pub fn new(signals: &[i32]) -> io::Result<Self> {
         let poller = Poller::new()?;
@@ -182,6 +189,7 @@ impl SignalWatch {
     }
 }
 
+#[cfg(feature = "process")]
 impl Drop for SignalWatch {
     fn drop(&mut self) {
         for &(sig, prev) in &self.saved {
@@ -191,6 +199,7 @@ impl Drop for SignalWatch {
     }
 }
 
+#[cfg(feature = "process")]
 /// One-shot: watch `signals` and wait. Prefer `SignalWatch` when the signal is caused after.
 pub fn wait_for_signal(signals: &[i32], bound: Duration, what: &str) -> Result<i32, WaitError> {
     SignalWatch::new(signals)?.wait(bound, what)

@@ -10,12 +10,15 @@ name = "waiter"
 
 [dependencies]
 polling = "3"
-libc = "0.2"
+libc = { version = "0.2", optional = true }
 notify = { version = "8", default-features = false, features = ["macos_kqueue"] }
-tokio = { version = "1", optional = true, features = ["time", "net", "process", "rt", "sync"] }
+tokio = { version = "1", optional = true, features = ["time", "net", "rt", "sync"] }
 
 [features]
-default = []
+default = ["process"]
+# Process exit and signal waits (`wait_for_exit`, `SignalWatch`, `Waiter`, `aio::wait_for_exit`).
+# macOS only. Turn default features off to build the other waits on Linux.
+process = ["dep:libc", "tokio?/process"]
 # Async waits in ; timers are tokio's, so  tests work.
 tokio = ["dep:tokio"]
 

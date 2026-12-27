@@ -14,7 +14,18 @@ Wait on a signal, never a sleep. A deadline is a bound on the wait, not the
 wait itself: a healthy run returns as soon as the event fires, and a breach
 fails with an error naming what was waited for and for how long.
 
-## API (macOS)
+## Features
+
+| Feature | Default | Gives | Platforms |
+|---|---|---|---|
+| `process` | yes | `wait_for_exit`, `SignalWatch`, `wait_for_signal`, `Waiter`, `aio::wait_for_exit` | macOS |
+| `tokio` | no | `waiter::aio` | macOS, Linux |
+
+Without any feature you get `wait_for_ready`, `wait_for_stream`, `wait_for_port`, `wait_for_file`,
+`wait_for_condition` and `wait_for_duration`, on macOS and Linux. To use them on Linux set
+`default-features = false`.
+
+## API
 
 | Item | Returns when |
 |---|---|
@@ -31,7 +42,7 @@ fails with an error naming what was waited for and for how long.
 | `wait_for_duration(d, reason)` | only where time is the condition; empty reason is an error |
 
 `WaitError` is `TimedOut { what, bound, elapsed, last }`, `Closed { what, last }`
-(reader ended before READY=1), `InvalidArgument` or `Io`. Linux is not supported yet: the build
+(reader ended before READY=1), `InvalidArgument` or `Io`. The `process` feature is not supported on Linux yet: the build
 fails with a clear error rather than falling back to sleeping.
 
 Design: [docs/DESIGN.md](docs/DESIGN.md).
@@ -40,7 +51,7 @@ Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 Enable the `tokio` feature (`event-waiter = { ..., features = ["tokio"] }`) for `waiter::aio`:
 `wait_for_stream` (any `AsyncRead`), `wait_for_port`, `wait_for_condition` (async closure, required `interval`; every `Err(state)` is retried until the bound),
-`wait_for_exit` (on `tokio::process::Child`; a timeout leaves the child running) and `wait_for_file` (directory watch, no polling).
+`wait_for_exit` (`process` feature, on `tokio::process::Child`; a timeout leaves the child running) and `wait_for_file` (directory watch, no polling).
 Each takes a bound and fails with `WaitError::TimedOut`. They use tokio's timer, never a thread sleep, so they do not block the runtime and
 `#[tokio::test(start_paused = true)]` fires a timeout without wall time. For waits inside one process use tokio's own `Notify`/`watch`.
 

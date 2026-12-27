@@ -199,5 +199,8 @@ split from day one:
 - When the Linux module lands, the same tests run in a Linux container on
   pathfinder.
 
+Since 0.4.1 only the `process` feature (default) needs the platform module: without it the
+condition, duration, port, file, ready and stream waits build on Linux.
+
 The Python twin follows the same split: `select.kqueue` on macOS,
 `os.pidfd_open` and `signal.set_wakeup_fd` on Linux.

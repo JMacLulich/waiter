@@ -5,6 +5,7 @@ use std::future::{poll_fn, Future};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::pin::Pin;
+#[cfg(feature = "process")]
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
@@ -104,6 +105,7 @@ pub async fn wait_for_port(addr: SocketAddr, bound: Duration, what: &str) -> Res
     wait_for_condition(check, bound, Duration::from_millis(50), what).await
 }
 
+#[cfg(feature = "process")]
 /// Wait for `child` to exit and reap it. On timeout the child is left running.
 pub async fn wait_for_exit(
     child: &mut tokio::process::Child,
@@ -226,6 +228,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "process")]
     #[tokio::test]
     async fn exit_returns_status() {
         let mut c = tokio::process::Command::new("sh")
@@ -236,6 +239,7 @@ mod tests {
         assert_eq!(st.code(), Some(3));
     }
 
+    #[cfg(feature = "process")]
     #[tokio::test(start_paused = true)]
     async fn exit_times_out_and_leaves_child_running() {
         let mut c = tokio::process::Command::new("sleep")

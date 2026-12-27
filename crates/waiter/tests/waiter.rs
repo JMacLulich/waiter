@@ -2,10 +2,9 @@ use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use waiter::{
-    wait_for_exit, wait_for_ready, wait_for_signal, wait_for_stream, SignalWatch, StreamEnd,
-    WaitError,
-};
+#[cfg(feature = "process")]
+use waiter::{wait_for_exit, wait_for_signal, SignalWatch};
+use waiter::{wait_for_ready, wait_for_stream, StreamEnd, WaitError};
 
 const BOUND: Duration = Duration::from_secs(30);
 
@@ -15,6 +14,7 @@ fn sh(script: &str) -> Command {
     c
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn exit_returns_status() {
     let mut child = sh("exit 3").spawn().unwrap();
@@ -22,6 +22,7 @@ fn exit_returns_status() {
     assert_eq!(status.code(), Some(3));
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn exit_times_out_naming_what_and_bound() {
     let mut child = sh("cat").stdin(Stdio::piped()).spawn().unwrap();
@@ -46,6 +47,7 @@ fn exit_times_out_naming_what_and_bound() {
     child.wait().unwrap();
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn signal_to_self_ends_wait() {
     let watch = SignalWatch::new(&[libc::SIGUSR1]).unwrap();
@@ -53,6 +55,7 @@ fn signal_to_self_ends_wait() {
     assert_eq!(watch.wait(BOUND, "usr1").unwrap(), libc::SIGUSR1);
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn signal_times_out() {
     let err = wait_for_signal(&[libc::SIGUSR2], Duration::from_millis(50), "usr2").unwrap_err();
@@ -109,9 +112,13 @@ fn ready_times_out_with_last_line() {
 }
 
 // ---- Waiter, port/file/condition/duration ----
+#[cfg(feature = "process")]
 use std::os::fd::AsFd;
-use waiter::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port, Waiter};
+#[cfg(feature = "process")]
+use waiter::Waiter;
+use waiter::{wait_for_condition, wait_for_duration, wait_for_file, wait_for_port};
 
+#[cfg(feature = "process")]
 #[test]
 fn waiter_returns_first_source_exit_over_signal() {
     let mut child = sh("exit 0").spawn().unwrap();
@@ -124,6 +131,7 @@ fn waiter_returns_first_source_exit_over_signal() {
     child.wait().unwrap();
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn waiter_ready_then_signal_sources() {
     let mut child = sh("echo READY=1; cat")
@@ -144,6 +152,7 @@ fn waiter_ready_then_signal_sources() {
     child.wait().unwrap();
 }
 
+#[cfg(feature = "process")]
 #[test]
 fn waiter_timeout_lists_pending_sources() {
     let mut child = sh("cat").stdin(Stdio::piped()).spawn().unwrap();
