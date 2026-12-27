@@ -241,3 +241,60 @@ pub fn wait_for_ready<R: Read + AsRawFd>(
         }
     }
 }
+
+/// How a stream wait ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEnd {
+    /// `until` returned true.
+    Matched,
+    /// The stream reached end of file.
+    Ended,
+    /// The quiet window passed with nothing received.
+    Quiet,
+}
+
+/// Read until `until(received)` holds, the stream ends, or `quiet` passes with nothing
+/// received. Returns which happened and every byte read. The bound passing first is
+/// `TimedOut`. Pass an unbuffered reader: bytes held in a user-space buffer raise no event.
+pub fn wait_for_stream<R: Read + AsRawFd>(
+    reader: &mut R,
+    bound: Duration,
+    quiet: Option<Duration>,
+    mut until: impl FnMut(&[u8]) -> bool,
+    what: &str,
+) -> Result<(StreamEnd, Vec<u8>), WaitError> {
+    let start = Instant::now();
+    let poller = Poller::new()?;
+    // SAFETY: the fd is valid for the whole call and the poller is dropped before return.
+    unsafe { poller.add_with_mode(reader.as_raw_fd(), Event::readable(0), PollMode::Level)? };
+    let mut received = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let left = bound.saturating_sub(start.elapsed());
+        let silent = quiet.filter(|q| *q <= left);
+        if block(&poller, Instant::now(), silent.unwrap_or(left))?.is_none() {
+            if silent.is_some() {
+                return Ok((StreamEnd::Quiet, received));
+            }
+            let last = format!("{} bytes received", received.len());
+            return Err(timed_out(what, bound, start, last));
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => return Ok((StreamEnd::Ended, received)),
+            Ok(n) => {
+                received.extend_from_slice(&buf[..n]);
+                if until(&received) {
+                    return Ok((StreamEnd::Matched, received));
+                }
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::Interrupted
+                    || e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e.into()),
+        }
+        if start.elapsed() >= bound {
+            let last = format!("{} bytes received", received.len());
+            return Err(timed_out(what, bound, start, last));
+        }
+    }
+}

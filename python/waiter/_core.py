@@ -1,14 +1,78 @@
 import contextlib
 import os
+import queue
 import selectors
 import socket
 import subprocess
 import threading
 import time
+from typing import NamedTuple
 
 from . import _platform
 
 FOREVER = float("inf")  # no deadline: the wait still ends on its event
+
+
+class StreamResult(NamedTuple):
+    """reason is "matched" (until held), "ended" or "quiet"; items is everything received."""
+    reason: str
+    items: list
+
+
+def _window(clock, quiet, items):
+    """(seconds to wait for the next item, whether its expiry means "quiet"). Raises once the bound passed."""
+    left = clock.left()
+    if left == 0:
+        raise clock.timeout(_received(items))
+    silent = quiet is not None and (left is None or quiet <= left)
+    return (quiet if silent else left), silent
+
+
+def _received(items):
+    return f"{len(items)} received" + (f", last {items[-1]!r:.200}" if items else "")
+
+
+def wait_for_stream(receive, bound, what, *, until=None, quiet=None, ended=()):
+    """Receive until until(items) is truthy, the stream ends, or quiet seconds pass with nothing received;
+    returns StreamResult. The bound passing first raises WaitTimeout.
+
+    receive is a blocking zero-argument callable giving the next item, or an iterable. The stream ends on b"",
+    StopIteration, EOFError or an exception in ended; any other exception propagates.
+
+    receive runs on a helper thread, so it is bounded even if it blocks. After "quiet" or WaitTimeout one call
+    may still be blocked: close the source, and do not read it again."""
+    clock, items = _Clock(bound, what), []
+    if not callable(receive):
+        receive = iter(receive).__next__
+    asks, inbox = queue.SimpleQueue(), queue.SimpleQueue()
+
+    def reader():
+        while asks.get():
+            try:
+                inbox.put((receive(), None))
+            except BaseException as e:  # handed to the waiting thread
+                inbox.put((None, e))
+
+    threading.Thread(target=reader, daemon=True, name="waiter-stream").start()
+    try:
+        while True:
+            seconds, silent = _window(clock, quiet, items)
+            asks.put(True)
+            try:
+                item, error = inbox.get(timeout=seconds)
+            except queue.Empty:
+                if silent:
+                    return StreamResult("quiet", items)
+                raise clock.timeout(_received(items)) from None
+            if isinstance(error, (StopIteration, EOFError, *ended)) or (error is None and item == b""):
+                return StreamResult("ended", items)
+            if error is not None:
+                raise error
+            items.append(item)
+            if until is not None and until(items):
+                return StreamResult("matched", items)
+    finally:
+        asks.put(False)
 
 
 class WaitError(Exception):
